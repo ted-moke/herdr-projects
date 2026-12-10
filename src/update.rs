@@ -4,8 +4,10 @@
 //! A release is a `vX.Y.Z` tag on the plugin's `origin`. Two install types:
 //! - `herdr plugin install`: Herdr's own managed clone. Re-running the install
 //!   runs the manifest's build step in a temporary checkout and swaps it in only
-//!   when that passes, at the same plugin root, so the old binary keeps working
-//!   on a failure.
+//!   when that passes, so the old binary keeps working on a failure. The new
+//!   copy may get a new plugin root, so `update` asks Herdr for it again and
+//!   runs `doctor --fix` with that binary, which repoints the command link,
+//!   hooks and sidebar entry.
 //! - `herdr plugin link` to a git checkout: `git pull --ff-only` on `main`, then
 //!   the same build step, `scripts/install.sh`. It replaces the binary only when
 //!   the download or the build succeeds.
@@ -231,15 +233,20 @@ fn run_binary(ctx: &Ctx, binary: &Path, args: &[&str]) -> Result<bool> {
     Ok(out.success())
 }
 
-pub fn run(ctx: &Ctx, check_only: bool) -> Result<()> {
-    let bin = ctx.env.herdr_bin();
-    let session = paths::resolve_session(&SessionFlags::default(), ctx.env, ctx.runner)?;
-    let herdr = Herdr::new(&bin, &session.socket, ctx.runner);
+/// How Herdr says the plugin is installed, and where.
+fn installed(ctx: &Ctx, herdr: &Herdr) -> Result<Install> {
     let out = ctx.runner.run(&herdr.cmd(herdr::CALL_TIMEOUT).args(["plugin", "list", "--plugin", PLUGIN_ID, "--json"]))?;
     if !out.success() {
         bail!("could not ask Herdr how {PLUGIN_ID} is installed: {}", out.error_text());
     }
-    let install = parse_install(&out.stdout)?;
+    parse_install(&out.stdout)
+}
+
+pub fn run(ctx: &Ctx, check_only: bool) -> Result<()> {
+    let bin = ctx.env.herdr_bin();
+    let session = paths::resolve_session(&SessionFlags::default(), ctx.env, ctx.runner)?;
+    let herdr = Herdr::new(&bin, &session.socket, ctx.runner);
+    let install = installed(ctx, &herdr)?;
     let root = install.root().to_path_buf();
     let binary = binary_in(&root);
     let current = binary_version(ctx.runner, &binary).unwrap_or_else(own_version);
@@ -269,6 +276,11 @@ pub fn run(ctx: &Ctx, check_only: bool) -> Result<()> {
     let fetched = fetch_and_build(ctx, &herdr, &install, latest);
     // This process is the old binary: the rest runs the one in the plugin root,
     // which is the new one after a successful build and the old one otherwise.
+    // Herdr may install into a new root, so ask it again where the plugin is.
+    let binary = match &fetched {
+        Ok(()) => installed(ctx, &herdr).map_or(binary, |now| binary_in(now.root())),
+        Err(_) => binary,
+    };
     let fixed = match &fetched {
         Ok(()) => {
             println!("running doctor --fix with the new binary…");
@@ -340,6 +352,37 @@ mod tests {
         let out = "aaa\trefs/tags/v0.2.0\nbbb\trefs/tags/v0.10.1\nccc\trefs/tags/v0.9.0\nddd\trefs/tags/v1.0.0-rc1\neee\trefs/tags/nightly\n";
         assert_eq!(newest_release(out), Some(Version(0, 10, 1)));
         assert_eq!(newest_release(""), None);
+    }
+
+    #[test]
+    fn after_an_install_into_a_new_root_the_new_binary_fixes_and_starts_the_ticker() {
+        use crate::runner::fake::{FakeRunner, ok};
+        use std::cell::Cell;
+        let home = tempfile::tempdir().unwrap();
+        let env = crate::paths::Env::for_test(home.path(), &[("HERDR_SOCKET_PATH", "/h.sock")]);
+        let runner = FakeRunner::new();
+        let installed_once = std::rc::Rc::new(Cell::new(false));
+        let flag = installed_once.clone();
+        let list = |root: &str| {
+            format!(r#"{{"id":"cli:plugin","result":{{"plugins":[{{"plugin_id":"herdr-projects","plugin_root":"{root}","source":{{"kind":"github","owner":"o","repo":"r"}}}}],"type":"plugin_list"}}}}"#)
+        };
+        runner.on_fn(|c| c.display().contains("plugin list"), move |_| Ok(ok(&list(if flag.get() { "/new" } else { "/old" }))));
+        let flag = installed_once.clone();
+        runner.on_fn(
+            |c| c.display().contains("plugin install o/r --ref v999.0.0"),
+            move |_| {
+                flag.set(true);
+                Ok(ok(""))
+            },
+        );
+        runner.on("/old/target/release/herdr-projects --version", ok("herdr-projects 0.0.1\n"));
+        runner.on("/new/target/release/herdr-projects --version", ok("herdr-projects 999.0.0\n"));
+        runner.on("ls-remote", ok("aaa\trefs/tags/v999.0.0\n"));
+        runner.on("/new/target/release/herdr-projects --root", ok(""));
+        let ctx = Ctx { env: &env, root: home.path().join("root"), config_dir: home.path().join("cfg"), runner: &runner, detached_ticker: false };
+        run(&ctx, false).unwrap();
+        assert_eq!(runner.count("/new/target/release/herdr-projects --root"), 2, "doctor --fix and ticker start run the new binary");
+        assert_eq!(runner.count("/old/target/release/herdr-projects --root"), 0);
     }
 
     #[test]
