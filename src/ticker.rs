@@ -567,7 +567,7 @@ fn part(ctx: &Ctx, project: &Project, record: &project::Coordinator, coordinator
         let rank = thread::Group::from_token(&t.last_group).map(thread::Group::rank).unwrap_or(9);
         if !t.pane_id.is_empty() {
             let sub = if paused { String::new() } else { crate::sidebar::sub_line(&t.state_line, &activity(&t.pane_id).1) };
-            let key = if by_theme { crate::grouping::themed_key(slug, &slot(&t.theme), &t.id) } else { crate::grouping::thread_key(slug, rank, &t.id) };
+            let key = if by_theme { crate::grouping::themed_key(slug, &slot(&t.theme), t.rank, &t.id) } else { crate::grouping::thread_key(slug, rank, &t.id) };
             panes.push(crate::grouping::PaneRow { pane: t.pane_id.clone(), key, sub, theme: label(&t.theme) });
         }
     }
@@ -580,11 +580,11 @@ fn part(ctx: &Ctx, project: &Project, record: &project::Coordinator, coordinator
     // agents' order, the first new Space of each theme carrying its head.
     let mut entries: Vec<(String, [String; 2], String)> = threads
         .iter()
-        .map(|t| (t.id.clone(), [t.repo_workspace.clone(), t.workspace_id.clone()], t.theme.clone()))
+        .map(|t| (crate::grouping::thread_place(t.rank, &t.id), [t.repo_workspace.clone(), t.workspace_id.clone()], t.theme.clone()))
         .chain(hand.iter().map(|(a, theme)| (format!("~{}", a.name), [String::new(), a.workspace_id.clone()], theme.to_string())))
         .collect();
     if by_theme {
-        entries.sort_by_cached_key(|(id, _, theme)| (slot(theme), id.clone()));
+        entries.sort_by_cached_key(|(place, _, theme)| (slot(theme), place.clone()));
     }
     let mut spaces: Vec<String> = Vec::new();
     for id in coordinators.iter().map(|c| c.workspace_id.clone()).chain([record.workspace_id.clone()]) {

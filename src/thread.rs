@@ -61,6 +61,10 @@ pub struct Thread {
     /// The workstream it sorts under in the sidebar (`[[themes]]` in
     /// PROJECT.md); empty for none.
     pub theme: String,
+    /// Where it sorts inside its theme: ranked threads first, lowest rank
+    /// first, then the rest by id. Ignored when the sidebar sorts by state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank: Option<u32>,
     pub status: Status,
     pub error: String,
     pub prompt_pending: bool,

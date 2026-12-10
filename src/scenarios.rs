@@ -3075,6 +3075,30 @@ fn a_themed_project_groups_threads_and_named_agents_under_heads_in_both_lists() 
 }
 
 #[test]
+fn ranked_threads_lead_their_theme_in_both_lists() {
+    let world = World::new();
+    let project = themed_project(&world, "");
+    // t-0004 is ranked above t-0002 in EHS; t-0003 is ranked but has no theme.
+    for (id, rank) in [("t-0004", 0), ("t-0003", 1)] {
+        thread::update(&project, id, |t| t.rank = Some(rank)).unwrap();
+    }
+    let agents = [Agent { pane_id: "w4G:p1".into(), workspace_id: "w4G".into(), name: "ehs-reconcile".into(), ..Agent::default() }];
+    let part = ticker::part_for_test(&world.ctx(), &project, &agents);
+    let s = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    assert_eq!(sorted_panes(&part), s(&[("w1:p1", ""), ("w14:p1", "EHS"), ("w12:p1", "EHS"), ("w4G:p1", "EHS"), ("w11:p1", "Runs"), ("w13:p1", crate::grouping::NO_THEME)]));
+    assert_eq!(part.spaces, ["w1", "w3", "w14", "w12", "w4G", "w11", "w13"]);
+    assert_eq!(part.heads, s(&[("w14", "EHS"), ("w11", "Runs"), ("w13", crate::grouping::NO_THEME)]));
+
+    // By need, a rank changes nothing.
+    let md = project.dir().join("PROJECT.md");
+    let text = std::fs::read_to_string(&md).unwrap().replacen("\n[[themes]]", "sidebar_sort = \"state\"\n[[themes]]", 1);
+    std::fs::write(&md, text).unwrap();
+    let part = ticker::part_for_test(&world.ctx(), &project, &agents);
+    let order: Vec<String> = sorted_panes(&part).into_iter().map(|(p, _)| p).collect();
+    assert_eq!(order, ["w1:p1", "w14:p1", "w11:p1", "w13:p1", "w12:p1", "w4G:p1"]);
+}
+
+#[test]
 fn sidebar_sort_state_keeps_the_by_need_order_without_heads() {
     let world = World::new();
     let project = themed_project(&world, "sidebar_sort = \"state\"");

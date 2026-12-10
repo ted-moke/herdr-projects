@@ -95,8 +95,8 @@ pub fn thread_key(slug: &str, rank: u8, id: &str) -> String {
 }
 
 /// Where a theme sorts: its place in `listed`, then unlisted themes by name,
-/// then no theme. Threads sort by id inside it, so a row never moves when
-/// its state changes.
+/// then no theme. Threads sort by rank, then id inside it (see
+/// [`thread_place`]), so a row never moves when its state changes.
 pub fn theme_slot(listed: &[String], theme: &str) -> String {
     match listed.iter().position(|t| t == theme) {
         Some(i) => format!("{i:03}!{theme}"),
@@ -105,9 +105,18 @@ pub fn theme_slot(listed: &[String], theme: &str) -> String {
     }
 }
 
+/// A thread's place inside its theme: ranked threads in rank order, then
+/// the rest by id. Hand-made agents (`~name`) sort after both.
+pub fn thread_place(rank: Option<u32>, id: &str) -> String {
+    match rank {
+        Some(rank) => format!("0!{rank:010}!{id}"),
+        None => format!("1!{id}"),
+    }
+}
+
 /// A thread's key when its project sorts by theme.
-pub fn themed_key(slug: &str, slot: &str, id: &str) -> String {
-    format!("{slug}!1!{slot}!{id}")
+pub fn themed_key(slug: &str, slot: &str, rank: Option<u32>, id: &str) -> String {
+    format!("{slug}!1!{slot}!{}", thread_place(rank, id))
 }
 
 /// A hand-made agent's key (one PROJECT.md's `[[themes]]` names): after the
@@ -434,7 +443,7 @@ mod tests {
 
     fn themed(pane: &str, slug: &str, listed: &[String], theme: &str, id: &str, head: &str) -> PaneRow {
         let slot = theme_slot(listed, theme);
-        let key = if id.starts_with("t-") { themed_key(slug, &slot, id) } else { agent_key(slug, Some(&slot), id) };
+        let key = if id.starts_with("t-") { themed_key(slug, &slot, None, id) } else { agent_key(slug, Some(&slot), id) };
         PaneRow { pane: pane.into(), key, sub: String::new(), theme: head.into() }
     }
 
@@ -484,13 +493,34 @@ mod tests {
         let listed: Vec<String> = vec!["EHS".into()];
         let slot = theme_slot(&listed, "EHS");
         // The key has no state in it, so a state change cannot move the row.
-        assert_eq!(themed_key("glyd", &slot, "t-0044"), "glyd!1!000!EHS!t-0044");
-        assert!(themed_key("glyd", &slot, "t-0044") < themed_key("glyd", &slot, "t-0056"));
-        assert!(themed_key("glyd", &slot, "t-0056") < agent_key("glyd", Some(&slot), "ehs-reconcile"));
-        assert!(coordinator_key("glyd", "w2:p1") < themed_key("glyd", &slot, "t-0001"));
+        assert_eq!(themed_key("glyd", &slot, None, "t-0044"), "glyd!1!000!EHS!1!t-0044");
+        assert!(themed_key("glyd", &slot, None, "t-0044") < themed_key("glyd", &slot, None, "t-0056"));
+        assert!(themed_key("glyd", &slot, None, "t-0056") < agent_key("glyd", Some(&slot), "ehs-reconcile"));
+        assert!(coordinator_key("glyd", "w2:p1") < themed_key("glyd", &slot, Some(0), "t-0001"));
         // Sorted by need, a hand-made agent follows every thread.
         assert!(thread_key("glyd", 6, "t-9999") < agent_key("glyd", None, "ehs-reconcile"));
         assert!(agent_key("glyd", None, "ehs-reconcile") < coordinator_key("glydx", "p"));
+    }
+
+    #[test]
+    fn ranked_threads_lead_their_theme_in_rank_order_then_the_rest_by_id() {
+        let slot = theme_slot(&["EHS".to_string()], "EHS");
+        let key = |rank: Option<u32>, id: &str| themed_key("glyd", &slot, rank, id);
+        let mut keys = [
+            agent_key("glyd", Some(&slot), "ehs-reconcile"),
+            key(None, "t-0001"),
+            key(Some(10), "t-0200"),
+            key(Some(2), "t-0300"),
+            key(None, "t-0400"),
+            key(Some(2), "t-0100"),
+            key(Some(u32::MAX), "t-0002"),
+        ];
+        keys.sort();
+        let ids: Vec<&str> = keys.iter().map(|k| k.rsplit('!').next().unwrap()).collect();
+        assert_eq!(ids, ["t-0100", "t-0300", "t-0200", "t-0002", "t-0001", "t-0400", "~ehs-reconcile"], "rank 2 before 10 (numeric, not text), a tie by id");
+        // The next theme still follows every row of this one.
+        let next = theme_slot(&["EHS".to_string(), "Runs".to_string()], "Runs");
+        assert!(agent_key("glyd", Some(&slot), "ehs-reconcile") < themed_key("glyd", &next, Some(0), "t-0001"));
     }
 
     #[test]

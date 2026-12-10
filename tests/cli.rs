@@ -319,3 +319,31 @@ fn thread_theme_sets_warns_on_an_unlisted_name_and_clears() {
     let cleared = std::fs::read_to_string(&record).unwrap();
     assert!(cleared.contains("theme = \"\"") && cleared.contains("title = \"Faults\""), "{cleared}");
 }
+
+#[test]
+fn thread_rank_sets_refuses_a_non_number_and_clears() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("root");
+    let root_arg = root.to_str().unwrap();
+    assert!(hp(home.path(), &["--root", root_arg, "new", "demo"]).status.success());
+    let record = root.join("demo/threads/t-0001.toml");
+    std::fs::write(&record, "id = \"t-0001\"\ntitle = \"Faults\"\ntheme = \"EHS\"\n").unwrap();
+    let rank = |args: &[&str]| {
+        let mut all = vec!["--root", root_arg, "thread", "rank", "demo", "t-0001"];
+        all.extend_from_slice(args);
+        hp(home.path(), &all)
+    };
+
+    let out = rank(&["3"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(std::fs::read_to_string(&record).unwrap().contains("rank = 3"));
+
+    assert!(!rank(&["-1"]).status.success(), "a rank is not negative");
+    assert!(!rank(&["first"]).status.success(), "a rank is a number");
+    assert!(!rank(&[]).status.success(), "a rank or --clear is required");
+    assert!(!rank(&["1", "--clear"]).status.success());
+    assert!(std::fs::read_to_string(&record).unwrap().contains("rank = 3"), "a refused call changes nothing");
+    assert!(rank(&["--clear"]).status.success());
+    let cleared = std::fs::read_to_string(&record).unwrap();
+    assert!(!cleared.contains("rank") && cleared.contains("theme = \"EHS\""), "{cleared}");
+}

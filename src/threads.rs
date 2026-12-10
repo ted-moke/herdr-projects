@@ -609,6 +609,18 @@ pub fn set_theme(ctx: &Ctx, slug: &str, id: &str, theme: Option<&str>) -> Result
     Ok(())
 }
 
+/// `thread rank`: set or clear where a thread sorts inside its theme.
+pub fn set_rank(ctx: &Ctx, slug: &str, id: &str, rank: Option<u32>) -> Result<()> {
+    let project = Project::load(&ctx.root, slug)?;
+    thread::load(&project, id)?;
+    thread::update(&project, id, |t| t.rank = rank)?;
+    match rank {
+        Some(rank) => println!("{id} has rank {rank} in its theme"),
+        None => println!("{id} has no rank; it sorts by id after the ranked threads"),
+    }
+    Ok(())
+}
+
 pub fn next(ctx: &Ctx, slug: &str, id: &str, line: Option<usize>, add: Option<&str>) -> Result<()> {
     let project = Project::load(&ctx.root, slug)?;
     thread::load(&project, id)?;

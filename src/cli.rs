@@ -359,6 +359,17 @@ enum ThreadCommand {
         #[arg(long)]
         clear: bool,
     },
+    /// Set where a thread sorts inside its theme, or clear it
+    Rank {
+        slug: String,
+        id: String,
+        /// Ranked threads lead their theme, lowest first; the rest follow by id
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        rank: Option<u32>,
+        /// No rank: the thread sorts by id after the ranked ones
+        #[arg(long)]
+        clear: bool,
+    },
     /// Bring back a thread whose pane is gone or whose start failed
     Restart {
         slug: String,
@@ -720,6 +731,7 @@ pub fn run() -> Result<()> {
         },
         Command::Thread { command } => match command {
             ThreadCommand::Theme { slug, id, theme, clear: _ } => threads::set_theme(&ctx, &slug, &id, theme.as_deref()),
+            ThreadCommand::Rank { slug, id, rank, clear: _ } => threads::set_rank(&ctx, &slug, &id, rank),
             ThreadCommand::Start { slug, title, repo, mut machine, mut profile, kind, base, task_file, from_task, theme } => {
                 let mut task = read_text(&task_file)?;
                 if let Some(from) = from_task {
